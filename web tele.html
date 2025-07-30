@@ -1,447 +1,571 @@
+#!/usr/bin/env python3
+"""
+Flask Web App Simulator for Integration Testing
+Simulates a web application that shares the same SQLite database with the Telegram bot.
+"""
+
+from flask import Flask, request, jsonify, render_template_string
+import sqlite3
+import logging
+from datetime import datetime
+from typing import Dict, Any
+
+# =============================================================================
+# CONFIGURATION SECTION - UPDATE THESE VALUES
+# =============================================================================
+
+# Web App Configuration
+WEB_APP_HOST = "127.0.0.1"  # Change to "0.0.0.0" for external access
+WEB_APP_PORT = 5000
+
+# For production deployment:
+# WEB_APP_HOST = "0.0.0.0"  # Allow external connections
+# Or use services like ngrok, Railway, Heroku, etc.
+
+# Database Configuration
+DATABASE_PATH = "trial_bot_db.db"
+
+# App Configuration
+DEBUG_MODE = True  # Set to False in production
+SECRET_KEY = "your-secret-key-change-in-production"
+
+# =============================================================================
+
+# Configure logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+# HTML template for the web form
+HTML_TEMPLATE = '''
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Advanced Input - Telegram Bot</title>
-    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <title>Integration Test Web App</title>
     <style>
-        * {
-            margin: 0;
-            padding: 0;
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            text-align: center;
+            margin-bottom: 30px;
+        }
+        .form-group {
+            margin-bottom: 20px;
+        }
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: bold;
+            color: #555;
+        }
+        input, textarea, select {
+            width: 100%;
+            padding: 10px;
+            border: 2px solid #ddd;
+            border-radius: 5px;
+            font-size: 16px;
             box-sizing: border-box;
         }
-
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            background: var(--tg-theme-bg-color, #ffffff);
-            color: var(--tg-theme-text-color, #000000);
-            min-height: 100vh;
-            display: flex;
-            flex-direction: column;
-            padding: 16px;
-        }
-
-        .container {
-            max-width: 600px;
-            margin: 0 auto;
-            width: 100%;
-            display: flex;
-            flex-direction: column;
-            height: 100vh;
-            gap: 16px;
-        }
-
-        .header {
-            text-align: center;
-            padding: 20px 0;
-            border-bottom: 1px solid var(--tg-theme-hint-color, #e0e0e0);
-        }
-
-        .header h1 {
-            font-size: 24px;
-            margin-bottom: 8px;
-            color: var(--tg-theme-text-color, #000000);
-        }
-
-        .header p {
-            color: var(--tg-theme-hint-color, #666666);
-            font-size: 14px;
-        }
-
-        .input-section {
-            flex: 1;
-            display: flex;
-            flex-direction: column;
-            gap: 16px;
-        }
-
-        .input-wrapper {
-            position: relative;
-            flex: 1;
-        }
-
-        .text-input {
-            width: 100%;
-            min-height: 200px;
-            padding: 16px;
-            border: 2px solid var(--tg-theme-hint-color, #e0e0e0);
-            border-radius: 12px;
-            font-size: 16px;
-            font-family: inherit;
-            background: var(--tg-theme-bg-color, #ffffff);
-            color: var(--tg-theme-text-color, #000000);
-            resize: vertical;
+        input:focus, textarea:focus, select:focus {
+            border-color: #4CAF50;
             outline: none;
-            transition: border-color 0.3s ease;
         }
-
-        .text-input:focus {
-            border-color: var(--tg-theme-button-color, #0088cc);
-            box-shadow: 0 0 0 3px rgba(0, 136, 204, 0.1);
+        textarea {
+            height: 100px;
+            resize: vertical;
         }
-
-        .input-info {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            font-size: 14px;
-            color: var(--tg-theme-hint-color, #666666);
-            margin-top: 8px;
-        }
-
-        .char-counter {
-            font-weight: 500;
-        }
-
-        .char-counter.warning {
-            color: #ff9500;
-        }
-
-        .char-counter.error {
-            color: #ff3b30;
-        }
-
-        .actions-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 12px;
-            margin-top: 16px;
-        }
-
-        .btn {
-            padding: 14px 20px;
+        button {
+            background-color: #4CAF50;
+            color: white;
+            padding: 12px 30px;
             border: none;
-            border-radius: 10px;
-            font-size: 16px;
-            font-weight: 600;
+            border-radius: 5px;
             cursor: pointer;
-            transition: all 0.3s ease;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 8px;
-            text-decoration: none;
-        }
-
-        .btn-primary {
-            background: var(--tg-theme-button-color, #0088cc);
-            color: var(--tg-theme-button-text-color, #ffffff);
-        }
-
-        .btn-primary:hover {
-            opacity: 0.9;
-            transform: translateY(-1px);
-        }
-
-        .btn-secondary {
-            background: var(--tg-theme-secondary-bg-color, #f0f0f0);
-            color: var(--tg-theme-text-color, #000000);
-            border: 1px solid var(--tg-theme-hint-color, #e0e0e0);
-        }
-
-        .btn-secondary:hover {
-            background: var(--tg-theme-hint-color, #e0e0e0);
-        }
-
-        .btn-danger {
-            background: #ff3b30;
-            color: white;
-        }
-
-        .btn-danger:hover {
-            background: #d70015;
-        }
-
-        .btn:disabled {
-            opacity: 0.5;
-            cursor: not-allowed;
-            transform: none;
-        }
-
-        .paste-section {
-            display: flex;
-            gap: 12px;
-            flex-wrap: wrap;
-        }
-
-        .toast {
-            position: fixed;
-            top: 20px;
-            left: 50%;
-            transform: translateX(-50%);
-            background: var(--tg-theme-button-color, #0088cc);
-            color: white;
-            padding: 12px 20px;
-            border-radius: 8px;
-            font-weight: 500;
-            z-index: 1000;
-            opacity: 0;
-            transition: opacity 0.3s ease;
-        }
-
-        .toast.show {
-            opacity: 1;
-        }
-
-        .toast.success {
-            background: #34c759;
-        }
-
-        .toast.error {
-            background: #ff3b30;
-        }
-
-        .features {
-            background: var(--tg-theme-secondary-bg-color, #f8f9fa);
-            border-radius: 12px;
-            padding: 16px;
-            margin-bottom: 16px;
-        }
-
-        .features h3 {
-            margin-bottom: 12px;
             font-size: 16px;
-            color: var(--tg-theme-text-color, #000000);
+            width: 100%;
         }
-
-        .features ul {
-            list-style: none;
-            padding: 0;
+        button:hover {
+            background-color: #45a049;
         }
-
-        .features li {
-            padding: 4px 0;
-            font-size: 14px;
-            color: var(--tg-theme-hint-color, #666666);
+        .status {
+            margin-top: 20px;
+            padding: 10px;
+            border-radius: 5px;
+            display: none;
         }
-
-        .features li::before {
-            content: "✓ ";
-            color: #34c759;
-            font-weight: bold;
-            margin-right: 8px;
+        .success {
+            background-color: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
         }
-
-        @media (max-width: 480px) {
-            .container {
-                padding: 12px;
-            }
-            
-            .actions-grid {
-                grid-template-columns: 1fr;
-            }
-            
-            .paste-section {
-                flex-direction: column;
-            }
+        .error {
+            background-color: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+        .submissions {
+            margin-top: 40px;
+        }
+        .submission-item {
+            background: #f8f9fa;
+            padding: 15px;
+            margin: 10px 0;
+            border-radius: 5px;
+            border-left: 4px solid #4CAF50;
+        }
+        .shared-data {
+            margin-top: 40px;
+        }
+        .data-item {
+            background: #e3f2fd;
+            padding: 10px;
+            margin: 5px 0;
+            border-radius: 5px;
+            border-left: 4px solid #2196F3;
         }
     </style>
 </head>
 <body>
     <div class="container">
-        <div class="header">
-            <h1>🚀 Advanced Input</h1>
-            <p>Type, paste, and edit with full keyboard support</p>
+        <h1>🚀 Integration Test Web App</h1>
+        <p>This web app shares the same SQLite database with the Telegram bot for integration testing.</p>
+        
+        <div style="background: #e8f5e8; padding: 15px; border-radius: 5px; margin-bottom: 20px;">
+            <h3>🔗 Integration Status</h3>
+            <p><strong>Database:</strong> trial_bot_db.db</p>
+            <p><strong>Web URL:</strong> <span id="currentUrl"></span></p>
+            <p><strong>Status:</strong> <span style="color: green;">🟢 Connected</span></p>
         </div>
-
-        <div class="features">
-            <h3>🎯 Features Available:</h3>
-            <ul>
-                <li>Direct clipboard paste (Ctrl+V / Cmd+V)</li>
-                <li>Full keyboard typing experience</li>
-                <li>Real-time character counting</li>
-                <li>Mobile-friendly interface</li>
-                <li>No extra messages in chat</li>
-            </ul>
+        
+        <form id="submissionForm">
+            <div class="form-group">
+                <label for="name">Name:</label>
+                <input type="text" id="name" name="name" required>
+            </div>
+            
+            <div class="form-group">
+                <label for="email">Email:</label>
+                <input type="email" id="email" name="email" required>
+            </div>
+            
+            <div class="form-group">
+                <label for="message">Message:</label>
+                <textarea id="message" name="message" required></textarea>
+            </div>
+            
+            <div class="form-group">
+                <label for="submission_type">Type:</label>
+                <select id="submission_type" name="submission_type">
+                    <option value="contact">Contact</option>
+                    <option value="feedback">Feedback</option>
+                    <option value="support">Support</option>
+                    <option value="integration_test">Integration Test</option>
+                </select>
+            </div>
+            
+            <button type="submit">Submit</button>
+        </form>
+        
+        <div id="status" class="status"></div>
+        
+        <div class="submissions">
+            <h2>📋 Recent Submissions</h2>
+            <div id="submissionsList">Loading...</div>
         </div>
-
-        <div class="input-section">
-            <div class="input-wrapper">
-                <textarea 
-                    id="textInput" 
-                    class="text-input" 
-                    placeholder="Start typing or paste your text here (Ctrl+V)...
-                    
-You can:
-• Type normally with your keyboard
-• Paste content from anywhere
-• Edit and format your text
-• Use all standard shortcuts
-
-Maximum 200 characters allowed."
-                    maxlength="200"
-                ></textarea>
-                <div class="input-info">
-                    <span>💡 Pro tip: Use Ctrl+V to paste directly</span>
-                    <span class="char-counter" id="charCounter">0/200</span>
-                </div>
-            </div>
-
-            <div class="paste-section">
-                <button class="btn btn-secondary" id="pasteBtn">
-                    📋 Paste from Clipboard
-                </button>
-                <button class="btn btn-secondary" id="clearBtn">
-                    🗑️ Clear All
-                </button>
-            </div>
-
-            <div class="actions-grid">
-                <button class="btn btn-primary" id="submitBtn">
-                    ✅ Submit Input
-                </button>
-                <button class="btn btn-danger" id="cancelBtn">
-                    ❌ Cancel
-                </button>
-            </div>
+        
+        <div class="shared-data">
+            <h2>🔄 Shared Data (Bot ↔ Web App)</h2>
+            <div id="sharedDataList">Loading...</div>
         </div>
     </div>
 
-    <div class="toast" id="toast"></div>
-
     <script>
-        // Initialize Telegram Web App
-        const tg = window.Telegram.WebApp;
-        tg.expand();
-        tg.ready();
-
-        // Get DOM elements
-        const textInput = document.getElementById('textInput');
-        const charCounter = document.getElementById('charCounter');
-        const submitBtn = document.getElementById('submitBtn');
-        const cancelBtn = document.getElementById('cancelBtn');
-        const pasteBtn = document.getElementById('pasteBtn');
-        const clearBtn = document.getElementById('clearBtn');
-        const toast = document.getElementById('toast');
-
-        // Focus on input when page loads
-        textInput.focus();
-
-        // Update character counter
-        function updateCharCounter() {
-            const length = textInput.value.length;
-            const maxLength = 200;
-            charCounter.textContent = `${length}/${maxLength}`;
+        // Handle form submission
+        document.getElementById('submissionForm').addEventListener('submit', async function(e) {
+            e.preventDefault();
             
-            charCounter.className = 'char-counter';
-            if (length > maxLength * 0.9) {
-                charCounter.classList.add('warning');
-            }
-            if (length >= maxLength) {
-                charCounter.classList.add('error');
-            }
-
-            // Enable/disable submit button
-            submitBtn.disabled = length === 0;
-        }
-
-        // Show toast notification
-        function showToast(message, type = 'success') {
-            toast.textContent = message;
-            toast.className = `toast ${type}`;
-            toast.classList.add('show');
+            const formData = new FormData(e.target);
+            const data = Object.fromEntries(formData.entries());
             
-            setTimeout(() => {
-                toast.classList.remove('show');
-            }, 3000);
-        }
-
-        // Handle paste from clipboard
-        async function handlePaste() {
             try {
-                const text = await navigator.clipboard.readText();
-                const currentText = textInput.value;
-                const remainingChars = 200 - currentText.length;
+                const response = await fetch('/submit', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify(data)
+                });
                 
-                if (remainingChars <= 0) {
-                    showToast('Cannot paste - character limit reached!', 'error');
-                    return;
-                }
+                const result = await response.json();
+                const statusDiv = document.getElementById('status');
                 
-                let textToAdd = text;
-                if (text.length > remainingChars) {
-                    textToAdd = text.substring(0, remainingChars);
-                    showToast(`Pasted ${remainingChars} characters (truncated)`, 'warning');
+                if (response.ok) {
+                    statusDiv.className = 'status success';
+                    statusDiv.textContent = '✅ ' + result.message;
+                    statusDiv.style.display = 'block';
+                    e.target.reset();
+                    loadSubmissions();
                 } else {
-                    showToast('Text pasted successfully!', 'success');
+                    statusDiv.className = 'status error';
+                    statusDiv.textContent = '❌ ' + result.error;
+                    statusDiv.style.display = 'block';
                 }
+            } catch (error) {
+                const statusDiv = document.getElementById('status');
+                statusDiv.className = 'status error';
+                statusDiv.textContent = '❌ Network error: ' + error.message;
+                statusDiv.style.display = 'block';
+            }
+        });
+        
+        // Load recent submissions
+        async function loadSubmissions() {
+            try {
+                const response = await fetch('/submissions');
+                const submissions = await response.json();
                 
-                textInput.value = currentText + textToAdd;
-                updateCharCounter();
-                textInput.focus();
-            } catch (err) {
-                console.error('Failed to read clipboard: ', err);
-                showToast('Clipboard access failed. Use Ctrl+V instead.', 'error');
+                const listDiv = document.getElementById('submissionsList');
+                if (submissions.length === 0) {
+                    listDiv.innerHTML = '<p>No submissions yet.</p>';
+                } else {
+                    listDiv.innerHTML = submissions.map(sub => `
+                        <div class="submission-item">
+                            <strong>${sub.name}</strong> (${sub.email})<br>
+                            <em>Type: ${sub.submission_type}</em><br>
+                            <p>${sub.message}</p>
+                            <small>📅 ${sub.created_at}</small>
+                        </div>
+                    `).join('');
+                }
+            } catch (error) {
+                document.getElementById('submissionsList').innerHTML = '<p>❌ Error loading submissions</p>';
             }
         }
-
-        // Event listeners
-        textInput.addEventListener('input', updateCharCounter);
-        textInput.addEventListener('paste', () => {
-            setTimeout(updateCharCounter, 10);
-        });
-
-        pasteBtn.addEventListener('click', handlePaste);
-
-        clearBtn.addEventListener('click', () => {
-            textInput.value = '';
-            updateCharCounter();
-            textInput.focus();
-            showToast('Text cleared', 'success');
-        });
-
-        submitBtn.addEventListener('click', () => {
-            const text = textInput.value.trim();
-            if (text) {
-                // Send data back to Telegram bot
-                tg.sendData(JSON.stringify({ text: text }));
-                tg.close();
-            } else {
-                showToast('Please enter some text first!', 'error');
+        
+        // Load shared data
+        async function loadSharedData() {
+            try {
+                const response = await fetch('/shared-data');
+                const sharedData = await response.json();
+                
+                const listDiv = document.getElementById('sharedDataList');
+                if (sharedData.length === 0) {
+                    listDiv.innerHTML = '<p>No shared data yet.</p>';
+                } else {
+                    listDiv.innerHTML = sharedData.map(item => `
+                        <div class="data-item">
+                            <strong>${item.key}:</strong> ${item.value}<br>
+                            <small>📍 Source: ${item.source} | 📅 ${item.updated_at}</small>
+                        </div>
+                    `).join('');
+                }
+            } catch (error) {
+                document.getElementById('sharedDataList').innerHTML = '<p>❌ Error loading shared data</p>';
             }
-        });
-
-        cancelBtn.addEventListener('click', () => {
-            tg.close();
-        });
-
-        // Keyboard shortcuts
-        textInput.addEventListener('keydown', (e) => {
-            // Ctrl+Enter or Cmd+Enter to submit
-            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                e.preventDefault();
-                submitBtn.click();
-            }
+        }
+        
+        // Load data on page load
+        window.addEventListener('load', function() {
+            // Display current URL
+            document.getElementById('currentUrl').textContent = window.location.origin;
             
-            // Escape to cancel
-            if (e.key === 'Escape') {
-                e.preventDefault();
-                cancelBtn.click();
-            }
+            loadSubmissions();
+            loadSharedData();
         });
-
-        // Initialize
-        updateCharCounter();
-
-        // Set up main button
-        tg.MainButton.text = "Submit Input";
-        tg.MainButton.show();
-        tg.MainButton.onClick(() => {
-            submitBtn.click();
-        });
-
-        // Update main button state
-        textInput.addEventListener('input', () => {
-            if (textInput.value.trim()) {
-                tg.MainButton.enable();
-            } else {
-                tg.MainButton.disable();
-            }
-        });
-
-        // Initial state
-        tg.MainButton.disable();
+        
+        // Auto-refresh every 10 seconds
+        setInterval(function() {
+            loadSubmissions();
+            loadSharedData();
+        }, 10000);
     </script>
 </body>
 </html>
+'''
+
+def create_app(db_manager=None):
+    """Create Flask application"""
+    app = Flask(__name__)
+    app.secret_key = SECRET_KEY
+    
+    # If no db_manager is provided, create a local one
+    if db_manager is None:
+        import sys
+        import os
+        sys.path.append(os.path.dirname(__file__))
+        try:
+            from integration_test import DatabaseManager
+            db_manager = DatabaseManager(DATABASE_PATH)
+        except ImportError:
+            # Fallback: create a simple database connection
+            class SimpleDBManager:
+                def __init__(self):
+                    self.db_path = DATABASE_PATH
+                def get_connection(self):
+                    return sqlite3.connect(self.db_path)
+            db_manager = SimpleDBManager()
+    
+    @app.route('/')
+    def index():
+        """Main web form page"""
+        return render_template_string(HTML_TEMPLATE)
+    
+    @app.route('/submit', methods=['POST'])
+    def submit_form():
+        """Handle form submissions"""
+        try:
+            data = request.get_json()
+            
+            # Validate required fields
+            required_fields = ['name', 'email', 'message']
+            for field in required_fields:
+                if not data.get(field):
+                    return jsonify({'error': f'Missing required field: {field}'}), 400
+            
+            # Store in database
+            with db_manager.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    INSERT INTO web_submissions 
+                    (name, email, message, submission_type)
+                    VALUES (?, ?, ?, ?)
+                ''', (
+                    data['name'],
+                    data['email'], 
+                    data['message'],
+                    data.get('submission_type', 'contact')
+                ))
+                conn.commit()
+                
+                # Also store in shared data for cross-system tracking
+                cursor.execute('''
+                    INSERT OR REPLACE INTO shared_data 
+                    (data_key, data_value, source, updated_at)
+                    VALUES (?, ?, 'web_app', CURRENT_TIMESTAMP)
+                ''', ('last_web_submission', f"{data['name']} - {data['email']}"))
+                conn.commit()
+            
+            logger.info(f"✅ Web form submission stored: {data['name']} ({data['email']})")
+            return jsonify({
+                'message': 'Submission received successfully!',
+                'timestamp': datetime.now().isoformat()
+            })
+            
+        except Exception as e:
+            logger.error(f"❌ Error storing web submission: {e}")
+            return jsonify({'error': 'Failed to store submission'}), 500
+    
+    @app.route('/submissions', methods=['GET'])
+    def get_submissions():
+        """Get recent submissions"""
+        try:
+            limit = request.args.get('limit', 10, type=int)
+            
+            with db_manager.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT name, email, message, submission_type, created_at
+                    FROM web_submissions
+                    ORDER BY created_at DESC
+                    LIMIT ?
+                ''', (limit,))
+                
+                submissions = []
+                for row in cursor.fetchall():
+                    submissions.append({
+                        'name': row[0],
+                        'email': row[1],
+                        'message': row[2],
+                        'submission_type': row[3],
+                        'created_at': row[4]
+                    })
+                
+                return jsonify(submissions)
+                
+        except Exception as e:
+            logger.error(f"❌ Error retrieving submissions: {e}")
+            return jsonify({'error': 'Failed to retrieve submissions'}), 500
+    
+    @app.route('/shared-data', methods=['GET'])
+    def get_shared_data():
+        """Get shared data between bot and web app"""
+        try:
+            with db_manager.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT data_key, data_value, source, created_at, updated_at
+                    FROM shared_data
+                    ORDER BY updated_at DESC
+                ''')
+                
+                shared_data = []
+                for row in cursor.fetchall():
+                    shared_data.append({
+                        'key': row[0],
+                        'value': row[1],
+                        'source': row[2],
+                        'created_at': row[3],
+                        'updated_at': row[4]
+                    })
+                
+                return jsonify(shared_data)
+                
+        except Exception as e:
+            logger.error(f"❌ Error retrieving shared data: {e}")
+            return jsonify({'error': 'Failed to retrieve shared data'}), 500
+    
+    @app.route('/api/store-shared', methods=['POST'])
+    def store_shared_data():
+        """API endpoint to store shared data"""
+        try:
+            data = request.get_json()
+            
+            if not data.get('key') or not data.get('value'):
+                return jsonify({'error': 'Missing key or value'}), 400
+            
+            with db_manager.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    INSERT OR REPLACE INTO shared_data 
+                    (data_key, data_value, source, updated_at)
+                    VALUES (?, ?, 'web_app_api', CURRENT_TIMESTAMP)
+                ''', (data['key'], data['value']))
+                conn.commit()
+            
+            logger.info(f"✅ Shared data stored via API: {data['key']}")
+            return jsonify({
+                'message': 'Shared data stored successfully',
+                'key': data['key'],
+                'value': data['value']
+            })
+            
+        except Exception as e:
+            logger.error(f"❌ Error storing shared data via API: {e}")
+            return jsonify({'error': 'Failed to store shared data'}), 500
+    
+    @app.route('/health', methods=['GET'])
+    def health_check():
+        """Health check endpoint"""
+        try:
+            # Test database connection
+            with db_manager.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('SELECT 1')
+                cursor.fetchone()
+            
+            return jsonify({
+                'status': 'healthy',
+                'database': 'connected',
+                'timestamp': datetime.now().isoformat()
+            })
+            
+        except Exception as e:
+            return jsonify({
+                'status': 'unhealthy',
+                'database': 'disconnected',
+                'error': str(e),
+                'timestamp': datetime.now().isoformat()
+            }), 500
+    
+    @app.route('/stats', methods=['GET'])
+    def get_stats():
+        """Get database statistics"""
+        try:
+            stats = {}
+            
+            with db_manager.get_connection() as conn:
+                cursor = conn.cursor()
+                
+                # Count web submissions
+                cursor.execute('SELECT COUNT(*) FROM web_submissions')
+                stats['web_submissions'] = cursor.fetchone()[0]
+                
+                # Count telegram users
+                cursor.execute('SELECT COUNT(*) FROM telegram_users')
+                stats['telegram_users'] = cursor.fetchone()[0]
+                
+                # Count telegram messages
+                cursor.execute('SELECT COUNT(*) FROM telegram_messages')
+                stats['telegram_messages'] = cursor.fetchone()[0]
+                
+                # Count shared data entries
+                cursor.execute('SELECT COUNT(*) FROM shared_data')
+                stats['shared_data_entries'] = cursor.fetchone()[0]
+                
+                # Get latest submission
+                cursor.execute('''
+                    SELECT created_at FROM web_submissions 
+                    ORDER BY created_at DESC LIMIT 1
+                ''')
+                result = cursor.fetchone()
+                stats['latest_web_submission'] = result[0] if result else None
+                
+                # Get latest telegram message
+                cursor.execute('''
+                    SELECT created_at FROM telegram_messages 
+                    ORDER BY created_at DESC LIMIT 1
+                ''')
+                result = cursor.fetchone()
+                stats['latest_telegram_message'] = result[0] if result else None
+            
+            return jsonify({
+                'stats': stats,
+                'timestamp': datetime.now().isoformat()
+            })
+            
+        except Exception as e:
+            logger.error(f"❌ Error getting stats: {e}")
+            return jsonify({'error': 'Failed to retrieve stats'}), 500
+    
+    return app
+
+def main():
+    """Run Flask app standalone"""
+    from integration_test import DatabaseManager
+    
+    # Create database manager
+    db_manager = DatabaseManager(DATABASE_PATH)
+    
+    # Create Flask app
+    app = create_app(db_manager)
+    
+    logger.info("🚀 Starting Flask Web App Simulator...")
+    logger.info(f"🌐 Server will run on: http://{WEB_APP_HOST}:{WEB_APP_PORT}")
+    logger.info("📍 Available endpoints:")
+    logger.info("   - GET  /           - Main web form")
+    logger.info("   - POST /submit     - Submit form data")
+    logger.info("   - GET  /submissions - Get recent submissions")
+    logger.info("   - GET  /shared-data - Get shared data")
+    logger.info("   - POST /api/store-shared - Store shared data via API")
+    logger.info("   - GET  /health     - Health check")
+    logger.info("   - GET  /stats      - Database statistics")
+    logger.info("\n🔧 Configuration:")
+    logger.info(f"   - Database: {DATABASE_PATH}")
+    logger.info(f"   - Host: {WEB_APP_HOST}")
+    logger.info(f"   - Port: {WEB_APP_PORT}")
+    logger.info(f"   - Debug: {DEBUG_MODE}")
+    
+    # For external access instructions
+    if WEB_APP_HOST == "127.0.0.1":
+        logger.info("\n💡 For external access:")
+        logger.info("   1. Change WEB_APP_HOST to '0.0.0.0' in the script")
+        logger.info("   2. Or use ngrok: 'ngrok http 5000'")
+    
+    # Run the app
+    app.run(host=WEB_APP_HOST, port=WEB_APP_PORT, debug=DEBUG_MODE)
+
+if __name__ == '__main__':
+    main()
