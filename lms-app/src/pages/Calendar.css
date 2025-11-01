@@ -1,0 +1,71 @@
+.calendar {
+  display: flex;
+  flex-direction: column;
+  gap: 2.5rem;
+  color: #e2e8f0;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2rem;
+}
+
+header .eyebrow {
+  font-size: 0.9rem;
+  color: #38bdf8;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+header h1 {
+  margin: 0.25rem 0 0.75rem;
+  font-size: 2.5rem;
+}
+
+header .subtitle {
+  margin: 0;
+  color: #94a3b8;
+  max-width: 520px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 1.5rem;
+}
+
+.event {
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 1.5rem;
+  padding: 1.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.event .date {
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #38bdf8;
+}
+
+.event h2 {
+  margin: 0;
+  font-size: 1.5rem;
+}
+
+.event p {
+  margin: 0;
+  color: #94a3b8;
+}
+
+@media (max-width: 960px) {
+  header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
